@@ -49,7 +49,10 @@ const GAMES = [
   // board はモード・言語・むずかしさごと（例 rush-ja-normal）。単位はモードで変わる
   { id: "typing",  name: "チャッピータイピング", kana: "TYPING", ready: true, color: "#e0457b", color2: "#ffc9dc", icon: "keys",
     desc: "りんごを集めながらタイピング！ローマ字・英語・技術の用語も", order: "desc", note: "モード・むずかしさごとの自己ベスト",
-    fmt: (v, b) => { b = String(b || ""); return v.toLocaleString() + (b.startsWith("cannon") ? "点" : b.startsWith("free") ? " 打/分" : "個"); } }
+    fmt: (v, b) => { b = String(b || ""); return v.toLocaleString() + (b.startsWith("cannon") ? "点" : b.startsWith("free") ? " 打/分" : "個"); } },
+  // ランキングは「ひとりで あそぶ」で クリアした いちばん大きいレベル。みんなで あそぶ（先生の部屋）は 別の Firebase（chappy-oni-go）を使う
+  { id: "oni",     name: "ふえおに",           kana: "ONI",    ready: true, color: "#ff2e88", color2: "#ffc2df", icon: "horn",
+    desc: "タッチされたら おにになる！3Dの街で さいごまで にげきれ！", order: "desc", fmt: v => "Lv." + v, note: "ひとりで クリアした いちばん大きいレベル" }
 ];
 GAMES.forEach(g => { g.url = "games/" + g.id + "/index.html"; g.banner = "games/" + g.id + "/thumb.jpg"; });
 const gameById = id => GAMES.find(g => g.id === id);
