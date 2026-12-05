@@ -1,0 +1,76 @@
+<!DOCTYPE html><html lang="ja"><head>
+<!-- Google tag (gtag.js)：KT-Tech-Lab のほかのアプリと同じ ID -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-TGT2Y7KLF3"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-TGT2Y7KLF3');
+</script>
+<meta charset="utf-8">
+<!-- チャッピーGameセンター（先生用 teacher.html には 入れない：ロック中でも 先生は 部屋を つくれるように） -->
+<script src="../../assets/config.js"></script>
+<script src="../../assets/cgc.js"></script>
+<script src="../../assets/bridge.js" data-game="oni"></script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="favicon.png">
+<meta name="theme-color" content="#FF2E88">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=M+PLUS+Rounded+1c:wght@500;700;800&family=Mochiy+Pop+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<title>ふえおに - みんなで あそぶ</title></head><body>
+<section id="s-code" class="screen center">
+ <div class="box">
+  <h1 class="logo">ふえおに</h1>
+  <p class="note">先生が 教えてくれた <b>4けたの 番号</b>を 入れてね</p>
+  <input id="code-input" class="code-in" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off">
+  <div class="row"><button class="pb big" id="code-btn">つぎへ</button></div>
+  <p class="err" id="code-err"></p>
+  <a class="lnk" href="index.html">トップへ もどる</a>
+ </div>
+</section>
+
+<section id="s-make" class="maker" hidden></section>
+
+<section id="s-lobby" class="screen center" hidden>
+ <div class="box wide">
+  <span class="chip">へや <b id="lobby-code"></b></span>
+  <div class="me-big" id="lobby-me"></div>
+  <h2 id="lobby-name"></h2>
+  <p class="note wait">先生が スタートするまで まってね</p>
+  <h3>いまいる人 <span id="lobby-count">0</span>人</h3>
+  <div class="who" id="lobby-who"></div>
+  <details><summary>アイテムの せつめい</summary><div class="itl" id="item-list"></div></details>
+  <div class="row"><button class="pb white" id="edit-btn">アバター へんこう</button><button class="pb white" id="leave-btn">へやを 出る</button></div>
+ </div>
+</section>
+
+<section id="s-game" hidden></section>
+
+<section id="s-result" class="screen center" hidden>
+ <div class="box wide">
+  <div class="res-t" id="res-t"></div>
+  <div class="me-big" id="res-av"></div>
+  <p class="note" id="res-sub"></p>
+  <h3 id="res-sv-t">🏆 にげきった人</h3><div class="who" id="res-sv"></div>
+  <div id="res-king"></div>
+  <p class="note wait">先生が つぎの ゲームを じゅんびちゅう</p>
+ </div>
+</section>
+<canvas id="fxc"></canvas>
+<script src="lib/data.js"></script>
+<script src="lib/art.js"></script>
+<script src="bgm.js"></script>
+<script src="lib/avatar.js"></script>
+<script src="lib/chappy.js"></script>
+<script src="lib/field.js"></script>
+<script src="engine.js"></script>
+<script src="view.js"></script>
+<script src="view3d.js"></script>
+<script src="world3d.js"></script>
+<script src="maker.js"></script>
+<script type="module" src="student.js"></script>
+</body></html>
