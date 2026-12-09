@@ -68,6 +68,9 @@ tr.dirty td{background:#fffbe6}
 .lim .row.big{border-color:#ef4b4b;background:#fff7f6}
 .days label{display:inline-flex;align-items:center;gap:3px;font-weight:800;margin-right:6px}
 input[type=time]{font:700 15px "M PLUS Rounded 1c";padding:8px 10px;border-radius:12px;border:2px solid #d3e0ec}
+.flag{display:inline-block;background:#fff1f0;color:#c0302b;border:1.5px solid #ef4b4b;border-radius:999px;padding:0 8px;font-size:12px;font-weight:800;margin:1px 2px;white-space:nowrap}
+tr.warn td{background:#fff7f6}
+input[type=date]{font:700 15px "M PLUS Rounded 1c";padding:8px 10px;border-radius:12px;border:2px solid #d3e0ec}
 #toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,160%);opacity:0;pointer-events:none;background:#24364d;color:#fff;padding:12px 20px;border-radius:14px;font-weight:800;transition:transform .3s,opacity .3s;z-index:100}
 #toast.show{transform:translate(-50%,0);opacity:1}
 </style>
@@ -110,9 +113,27 @@ input[type=time]{font:700 15px "M PLUS Rounded 1c";padding:8px 10px;border-radiu
           <span class="days" id="hDays"></span></div>
         <div class="row"><b>1日に あそべる時間</b>
           <input type="number" id="limitMin" min="0" max="1440" step="5" style="width:6em"> 分（0 = 制限なし）
-          <small style="color:var(--sub);font-weight:700;width:100%">※ 1台の端末（ブラウザ）ごとに数えます。ぜんぶのゲームの合計です。</small></div>
+          <small style="color:var(--sub);font-weight:700;width:100%">※ ぜんぶのゲームの合計です。端末のブラウザごとに数え、サーバーのログの合計とも合わせます（ブラウザのデータを消しても もどりません）。</small></div>
       </div>
       <div class="acts"><button class="btn sm" id="saveLimits">時間制限を保存</button></div>
+    </section>
+
+    <section class="panel">
+      <h2>📋 プレイのログ</h2>
+      <p class="hint">だれが・どのゲームを・何時から何時まで あそんだかの記録です（時刻はサーバーの時計）。<br>
+        <b class="flag">時間外</b> いまの「あそべる時間帯」の外で あそんでいた　<b class="flag">ロック中に操作</b> ロック画面が出ているのに 操作が続いていた（ロック画面を消して あそんだ かもしれない）　<b class="flag">上限こえ</b> その日の合計が「1日に あそべる時間」をこえた</p>
+      <div class="filters">
+        <input type="date" id="pDate">
+        <button class="btn sm" id="pLoad">表示</button>
+        <label style="font-weight:800"><input type="checkbox" id="pOnlyFlag"> 注意のある行だけ</label>
+      </div>
+      <div id="pSum" class="count" style="margin:0 0 8px"></div>
+      <div class="tblwrap"><table>
+        <thead><tr><th>ニックネーム</th><th>ゲーム</th><th>開始</th><th>最後</th><th>あそんだ時間</th><th>注意</th></tr></thead>
+        <tbody id="pRows"><tr><td colspan="6" style="color:var(--sub)">日付をえらんで「表示」を押してください</td></tr></tbody>
+      </table></div>
+      <p class="count">※ 同じニックネームでも、ちがう端末やブラウザだと 別の人として記録されます（名前は生徒が自分で決めるため）。</p>
+      <div class="acts"><button class="btn sm red" id="pClear">この日のログを ぜんぶ削除</button></div>
     </section>
 
     <section class="panel">
@@ -222,7 +243,8 @@ async function enter(email) {
   const s = await CGC.getSettings();
   drawGames(s.games || {});
   $("notice").value = s.notice || "";
-  drawLimits(s);
+  drawLimits(s); limits = s;
+  $("pDate").value = CGC.todayJST(); loadPlays();
   $("fGame").innerHTML = GAMES.filter(g => g.rank !== false).map(g => `<option value="${g.id}">${esc(g.name)}${g.ready ? "" : "（じゅんび中）"}</option>`).join("");
   loadRows();
 }
@@ -263,7 +285,50 @@ $("saveLimits").onclick = async () => {
   if ($("hOn").checked && (!$("hFrom").value || !$("hTo").value)) { toast("時間帯を入れてください"); return; }
   if ($("hOn").checked && !days.length) { toast("曜日を1つ以上えらんでください"); return; }
   await call("setLimits", { hours: { on: $("hOn").checked, from: $("hFrom").value, to: $("hTo").value, days }, limitMin: Number($("limitMin").value) || 0 });
+  limits = await CGC.getSettings(); drawPlays();
   toast("時間制限を保存しました");
+};
+
+/* ---------- プレイのログ ---------- */
+let limits = {}, plays = [];
+const hhmm = ms => { const d = new Date(ms + 9 * 3600e3); return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0"); };
+const mins = sec => sec < 60 ? sec + "秒" : Math.round(sec / 60) + "分";
+async function loadPlays() {
+  if (!$("pDate").value) return;
+  plays = (await call("plays", { date: $("pDate").value })).rows;
+  drawPlays();
+}
+// 時間外かどうかは、開始から最後まで 5分おきに しらべる
+function outside(r) {
+  if (!limits.hours || !limits.hours.on) return false;
+  for (let t = r.start; t <= r.last; t += 300e3) if (!CGC.inHours(limits.hours, t)) return true;
+  return !CGC.inHours(limits.hours, r.last);
+}
+function drawPlays() {
+  const total = {};
+  plays.forEach(r => { total[r.nick] = (total[r.nick] || 0) + (r.sec || 0); });
+  const over = n => limits.limitMin > 0 && total[n] > limits.limitMin * 60;
+  const list = plays.slice().sort((a, b) => a.start - b.start).map(r => {
+    const f = [];
+    if (r.sec > 0 && outside(r)) f.push("時間外");
+    if (r.lockSec >= 60) f.push("ロック中に操作 " + mins(r.lockSec));
+    if (over(r.nick)) f.push("上限こえ");
+    return Object.assign({ flags: f }, r);
+  });
+  const shown = $("pOnlyFlag").checked ? list.filter(r => r.flags.length) : list;
+  $("pRows").innerHTML = shown.length ? shown.map(r => { const g = CGC.gameById(r.game);
+    return `<tr class="${r.flags.length ? "warn" : ""}"><td>${esc(r.nick)}</td><td>${esc(g ? g.name : r.game)}</td><td>${hhmm(r.start)}</td><td>${hhmm(r.last)}</td>
+      <td>${mins(r.sec || 0)}</td><td>${r.flags.map(x => `<span class="flag">${esc(x)}</span>`).join("")}</td></tr>`; }).join("")
+    : `<tr><td colspan="6" style="color:var(--sub)">${plays.length ? "注意のある行はありません" : "この日のログはありません"}</td></tr>`;
+  const people = Object.keys(total).sort((a, b) => total[b] - total[a]);
+  $("pSum").innerHTML = people.length ? `${people.length} 人・${plays.length} 回　合計：` + people.slice(0, 40).map(n => `${esc(n)} ${mins(total[n])}${over(n) ? "⚠" : ""}`).join("、") : "";
+}
+$("pLoad").onclick = loadPlays;
+$("pDate").onchange = loadPlays;
+$("pOnlyFlag").onchange = drawPlays;
+$("pClear").onclick = async () => {
+  if (!confirm(`${$("pDate").value} の プレイのログを ぜんぶ削除します。もとにもどせません。よろしいですか？`)) return;
+  const r = await call("clearPlays", { date: $("pDate").value }); toast(r.deleted + " 件を削除しました"); loadPlays();
 };
 
 /* ---------- おしらせ ---------- */

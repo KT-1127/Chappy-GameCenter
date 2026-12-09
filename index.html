@@ -479,7 +479,7 @@ function play(g) {
   const why = CGC.lockReason(settings, g.id);
   if (why) { say(why === "hours" ? `あそべるのは ${CGC.hoursText(settings.hours)} だよ` : why === "limit" ? "きょうの時間は おしまい！また あしたね" : "そのゲームは おやすみ中だよ"); mood("sleep", 2000); return; }
   const go = () => { Chappy.play(hero, "jump"); say("いってらっしゃい！"); setTimeout(() => location.href = g.url, 450); };
-  if (g.rank !== false && (!CGC.getNick() || !CGC.hasAgreed())) openNick(go); else go();
+  if (!CGC.getNick() || !CGC.hasAgreed()) openNick(go); else go();
 }
 
 /* ---------- ランキング ---------- */
@@ -527,7 +527,7 @@ addEventListener("keydown", e => { if (e.key === "Escape") document.querySelecto
 (async () => {
   $("mode").textContent = CGC.isShared ? "🔥 みんなでランキング" : "🧪 おためしモード（この端末だけ）";
   showNick(); render();
-  settings = await CGC.getSettings(); render();
+  settings = await CGC.getSettings(); await CGC.syncPlayed(); render();
   const lt = limitText(), nt = [settings.notice, lt].filter(Boolean).join(String.fromCharCode(10));
   if (nt) { $("noticeText").textContent = nt; $("noticeText").style.whiteSpace = "pre-line"; $("notice").hidden = false; }
   // 時間帯の切りかわりを反映する
