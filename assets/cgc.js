@@ -58,7 +58,12 @@ GAMES.forEach(g => { g.url = "games/" + g.id + "/index.html"; g.banner = "games/
 const gameById = id => GAMES.find(g => g.id === id);
 
 // ---------- 小物 ----------
-const todayJST = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+// 時刻はサーバーの時計に合わせる（端末の時計を変えても、時間帯の制限や日付をごまかせないように）
+let clockOff = 0;
+const nowMs = () => Date.now() + clockOff;
+const jstDateOf = ms => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+const todayJST = () => jstDateOf(nowMs());
+const dayRange = date => { const a = Date.parse(date + "T00:00:00+09:00"); return [a, a + 864e5]; };
 const ls = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -125,7 +130,9 @@ const isBetter = (order, a, b) => order === "asc" ? a < b : a > b;
 function cleanLimits(p) {
   const o = {}, t = v => /^\d{1,2}:\d{2}$/.test(v || "") ? v : "";
   if ("lockAll" in p) o.lockAll = !!p.lockAll;
-  if ("hours" in p) { const h = p.hours || {}; o.hours = { on: !!h.on, from: t(h.from), to: t(h.to), days: (h.days || []).map(Number).filter(d => d >= 0 && d <= 6) }; }
+  // fromMin / toMin（0時からの分）は Firestore のルールで時間帯を判定するのに使う
+  if ("hours" in p) { const h = p.hours || {}, from = t(h.from), to = t(h.to);
+    o.hours = { on: !!h.on, from, to, fromMin: hm(from), toMin: hm(to), days: (h.days || []).map(Number).filter(d => d >= 0 && d <= 6) }; }
   if ("limitMin" in p) o.limitMin = Math.max(0, Math.min(1440, Math.round(Number(p.limitMin) || 0)));
   return o;
 }
@@ -137,7 +144,15 @@ const DB_KEY = "cgc-db";
 const DEFAULT_PASS_HASH = "6c8b6f93864ca3153d9dc6fd7a1ece62b547be3c4251474b77ee7c96bee39b6b"; // "chappy"
 const Local = {
   adminPass: null,
-  db() { return Object.assign({ rows: [], games: {}, notice: "", passHash: DEFAULT_PASS_HASH }, ls.get(DB_KEY, {})); },
+  db() { return Object.assign({ rows: [], plays: [], games: {}, notice: "", passHash: DEFAULT_PASS_HASH }, ls.get(DB_KEY, {})); },
+  async syncClock() { /* この端末だけなので、端末の時計を使う */ },
+  async playOpen(p) {
+    const d = this.db(), now = Date.now(), uid = this.uid();
+    const row = { id: [uid, p.date, p.game, now].join("_"), uid, nick: p.nick, game: p.game, date: p.date, start: now, last: now, sec: 0, lockSec: 0 };
+    d.plays.push(row); this.save(d); return row.id;
+  },
+  async playBeat(id, sec, lockSec) { const d = this.db(), r = d.plays.find(x => x.id === id); if (r) { r.sec = sec; r.lockSec = lockSec; r.last = Date.now(); this.save(d); } },
+  async myPlayedSec(date) { const u = this.uid(); return this.db().plays.filter(r => r.uid === u && r.date === date).reduce((a, r) => a + (r.sec || 0), 0); },
   save(d) { ls.set(DB_KEY, d); },
   uid() { let u = ls.get("cgc-uid", ""); if (!u) { u = "local-" + Math.random().toString(36).slice(2, 10); ls.set("cgc-uid", u); } return u; },
   async settings() { const d = this.db(); return { games: d.games, notice: d.notice, lockAll: !!d.lockAll, hours: d.hours || null, limitMin: d.limitMin || 0 }; },
@@ -170,6 +185,8 @@ const Local = {
       case "delete": { const ids = new Set(p.ids), n = d.rows.length; d.rows = d.rows.filter(r => !ids.has(r.id)); res = { ok: true, deleted: n - d.rows.length }; break; }
       case "clear": { const n = d.rows.length; d.rows = d.rows.filter(r => !match(r)); res = { ok: true, deleted: n - d.rows.length }; break; }
       case "setPass": d.passHash = await sha256(p.newPass); this.adminPass = p.newPass; res = { ok: true }; break;
+      case "plays": { const [a, b] = dayRange(p.date); return { ok: true, rows: d.plays.filter(r => r.start >= a && r.start < b) }; }
+      case "clearPlays": { const [a, b] = dayRange(p.date), n = d.plays.length; d.plays = d.plays.filter(r => !(r.start >= a && r.start < b)); res = { ok: true, deleted: n - d.plays.length }; break; }
       default: return { ok: false, error: "op" };
     }
     this.save(d);
@@ -211,6 +228,30 @@ const Fire = {
     return { games: d.games || {}, notice: d.notice || "", lockAll: !!d.lockAll, hours: d.hours || null, limitMin: d.limitMin || 0 };
   },
   async ranking(game, board) { const [rows, uid] = await Promise.all([this.rows([["game", game]]), this.uid()]); return rankingFrom(rows, game, board, uid); },
+  // サーバーの時刻を書いて読みもどし、端末の時計とのずれを知る
+  async syncClock() {
+    const f = await this.load(), { fs } = f, uid = await this.ensureUser(), ref = fs.doc(f.db, "cgc_clock", uid);
+    const t0 = Date.now();
+    await fs.setDoc(ref, { t: fs.serverTimestamp() });
+    const s = await fs.getDoc(ref), t1 = Date.now();
+    clockOff = s.data().t.toMillis() - (t0 + t1) / 2;
+  },
+  // プレイのログ（cgc_plays）。時刻はサーバーが書く
+  async playOpen(p) {
+    const f = await this.load(), { fs } = f, uid = await this.ensureUser();
+    const id = [uid, p.date, p.game, Date.now()].join("_");
+    await fs.setDoc(fs.doc(f.db, "cgc_plays", id), { uid, nick: p.nick, game: p.game, date: p.date, start: fs.serverTimestamp(), last: fs.serverTimestamp(), sec: 0, lockSec: 0 });
+    return id;
+  },
+  async playBeat(id, sec, lockSec) {
+    const f = await this.load(), { fs } = f;
+    await fs.updateDoc(fs.doc(f.db, "cgc_plays", id), { sec, lockSec, last: fs.serverTimestamp() });
+  },
+  async myPlayedSec(date) {
+    const f = await this.load(), { fs } = f, uid = await this.ensureUser();
+    const q = fs.query(fs.collection(f.db, "cgc_plays"), fs.where("uid", "==", uid), fs.where("date", "==", date));
+    return (await fs.getDocs(q)).docs.reduce((a, d) => a + (d.data().sec || 0), 0);
+  },
   async submit(p) {
     const f = await this.load(), { fs } = f, uid = await this.ensureUser(), date = todayJST();
     const id = [uid, date, p.game, p.board].join("_"), ref = fs.doc(f.db, "cgc_scores", id);
@@ -264,6 +305,14 @@ const Fire = {
       case "update": await fs.updateDoc(fs.doc(f.db, "cgc_scores", p.id), { nick: String(p.nick).slice(0, 10), score: Number(p.score) }); return { ok: true };
       case "delete": return { ok: true, deleted: await delAll(p.ids.map(id => ({ id }))) };
       case "clear": return { ok: true, deleted: await delAll(await this.rows(where)) };
+      case "plays": case "clearPlays": {
+        const [a, b] = dayRange(p.date);
+        const q = fs.query(fs.collection(f.db, "cgc_plays"), fs.where("start", ">=", fs.Timestamp.fromMillis(a)), fs.where("start", "<", fs.Timestamp.fromMillis(b)));
+        const docs = (await fs.getDocs(q)).docs;
+        if (op === "plays") return { ok: true, rows: docs.map(d => { const x = d.data(); return Object.assign({}, x, { id: d.id, start: x.start ? x.start.toMillis() : 0, last: x.last ? x.last.toMillis() : 0 }); }) };
+        for (let i = 0; i < docs.length; i += 450) { const bt = fs.writeBatch(f.db); docs.slice(i, i + 450).forEach(d => bt.delete(d.ref)); await bt.commit(); }
+        return { ok: true, deleted: docs.length };
+      }
       case "setPass":
         try { await f.auth.updatePassword(f.au.currentUser, p.newPass); return { ok: true }; }
         catch (e) { return { ok: false, error: e.code === "auth/requires-recent-login" ? "relogin" : e.code === "auth/weak-password" ? "weak" : "pass-change" }; }
@@ -276,7 +325,10 @@ const isShared = !!(CONF.firebase && CONF.firebase.apiKey);
 const backend = isShared ? Fire : Local;
 const SET_CACHE = "cgc-settings-cache";
 
+let clockP = null;
+const syncClock = () => clockP || (clockP = backend.syncClock().catch(() => { clockP = null; }));
 async function getSettings() {
+  await syncClock();
   try { const s = await backend.settings(); ls.set(SET_CACHE, s); return Object.assign({ online: true }, s); }
   catch (e) { return Object.assign({ games: {}, notice: "" }, ls.get(SET_CACHE, {}), { online: false }); }
 }
@@ -285,12 +337,13 @@ const isEnabled = (settings, id) => !settings.games || settings.games[id] !== fa
 // ---------- 制限（一括ロック・あそべる時間帯・1日の時間） ----------
 // settings.lockAll : true でぜんぶのゲームをロック
 // settings.hours   : { on, from: "12:30", to: "13:15", days: [1,2,3,4,5] }（0=日曜。日本時間で判定）
-// settings.limitMin: 1日にあそべる分数（0 = 制限なし）。この端末で数える
-const nowJST = () => { const d = new Date(Date.now() + 9 * 3600e3); return { day: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+// settings.limitMin: 1日にあそべる分数（0 = 制限なし）。端末で数え、サーバーのログ（cgc_plays）の合計とも合わせる
+const jstOf = ms => { const d = new Date(ms + 9 * 3600e3); return { day: d.getUTCDay(), min: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
 const hm = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ""); return m ? +m[1] * 60 + +m[2] : null; };
-function inHours(h) {
+// ms を渡すと その時刻で判定（管理者ページのログ用）。なければ いま
+function inHours(h, ms) {
   if (!h || !h.on) return true;
-  const n = nowJST(), from = hm(h.from), to = hm(h.to);
+  const n = jstOf(ms == null ? nowMs() : ms), from = hm(h.from), to = hm(h.to);
   if (Array.isArray(h.days) && !h.days.includes(n.day)) return false;
   if (from == null || to == null) return true;
   return from <= to ? n.min >= from && n.min < to : n.min >= from || n.min < to; // 夜またぎにも対応
@@ -299,6 +352,12 @@ const PLAY_KEY = "cgc-play";
 const playedSec = () => { const p = ls.get(PLAY_KEY, {}); return p.date === todayJST() ? p.sec || 0 : 0; };
 const addPlayed = sec => ls.set(PLAY_KEY, { date: todayJST(), sec: playedSec() + sec });
 const leftSec = s => s.limitMin > 0 ? Math.max(0, s.limitMin * 60 - playedSec()) : Infinity;
+// サーバーに残っている きょうの合計のほうが多ければ、そちらに合わせる（ブラウザのデータを消しても もどらないように）
+async function syncPlayed() {
+  try { await syncClock(); const sec = await backend.myPlayedSec(todayJST()); if (sec > playedSec()) ls.set(PLAY_KEY, { date: todayJST(), sec }); } catch (e) {}
+}
+const playOpen = (game, nick) => backend.playOpen({ game, nick: String(nick).slice(0, 10), date: todayJST() });
+const playBeat = (id, sec, lockSec) => backend.playBeat(id, sec, lockSec);
 // あそべないときは理由を返す: "off" | "lock" | "hours" | "limit"。あそべるなら null
 function lockReason(s, id) {
   if (s.lockAll) return "lock";
@@ -330,5 +389,5 @@ const adminLogout = () => backend.logout();
 const admin = (op, args = {}) => backend.admin(op, args);
 
 global.CGC = { CONF, GAMES, gameById, isShared, todayJST, esc, checkNick, getNick, setNick, hasAgreed, setAgreed,
-  getSettings, isEnabled, lockReason, inHours, hoursText, playedSec, addPlayed, leftSec, submit, ranking, adminMode, adminLogin, adminRestore, adminLogout, admin, rankRows };
+  getSettings, isEnabled, lockReason, inHours, hoursText, playedSec, addPlayed, leftSec, syncPlayed, playOpen, playBeat, nowMs, submit, ranking, adminMode, adminLogin, adminRestore, adminLogout, admin, rankRows };
 })(window);

@@ -80,22 +80,45 @@ let settings = { games: {} };
 function judge() {
   const why = CGC.lockReason(settings, GAME);
   if (why) block(why);
-  else if (g && g.rank !== false && (!CGC.getNick() || !CGC.hasAgreed())) block("nick");
+  // ログに名前を残すため、ランキングのないゲームでも ニックネームを決めてから あそぶ
+  else if (!CGC.getNick() || !CGC.hasAgreed()) block("nick");
   else unblock();
 }
-async function check() { settings = await CGC.getSettings(); judge(); }
+async function check() { settings = await CGC.getSettings(); judge(); flush(); }
 
 // あそんだ時間を数える（画面が見えていて、止められていないときだけ）
+// ロック画面が出ているのに 操作が続いていたら lockSec に数える（ロック画面を消して あそんでいるかもしれない）
 const TICK = 15;
-let warned = 0;
+let warned = 0, lastInput = 0;
+const onInput = () => { lastInput = Date.now(); };
+["keydown", "pointerdown", "touchstart", "wheel"].forEach(t => addEventListener(t, onInput, { capture: true, passive: true }));
+const log = { id: null, opening: null, sec: 0, lockSec: 0, sent: "" };
 function tick() {
-  if (!document.hidden && !blocked) {
-    CGC.addPlayed(TICK);
-    const left = CGC.leftSec(settings);
-    if (left <= 60 && warned < 2) { warned = 2; toast("⏰ あと <b>1分</b> で きょうの時間が おわるよ"); }
-    else if (left <= 300 && left > 60 && warned < 1) { warned = 1; toast("⏰ きょう あそべるのは あと <b>5分</b> だよ"); }
+  if (!document.hidden) {
+    if (!blocked) {
+      CGC.addPlayed(TICK); log.sec += TICK;
+      const left = CGC.leftSec(settings);
+      if (left <= 60 && warned < 2) { warned = 2; toast("⏰ あと <b>1分</b> で きょうの時間が おわるよ"); }
+      else if (left <= 300 && left > 60 && warned < 1) { warned = 1; toast("⏰ きょう あそべるのは あと <b>5分</b> だよ"); }
+    } else if (blocked !== "nick" && Date.now() - lastInput < TICK * 1000) log.lockSec += TICK;
+    if ((log.sec || log.lockSec) && !log.id) flush(); // はじめて数えたら すぐにログを作る
   }
   judge();
+}
+// ログをサーバーへ（1分ごと・画面をとじるとき）。あそんだ時間が 0 のうちは 作らない
+// ログは 0秒で作り、そのあと経過時間ぶんだけ増やす（ルールで チェックしている）
+async function flush() {
+  if (!log.sec && !log.lockSec) return;
+  const nick = CGC.getNick(); if (!nick) return;
+  try {
+    if (!log.id) {
+      if (!log.opening) log.opening = CGC.playOpen(GAME, nick);
+      log.id = await log.opening; log.sent = "0/0";
+      return;
+    }
+    const now = log.sec + "/" + log.lockSec;
+    if (now !== log.sent) { await CGC.playBeat(log.id, log.sec, log.lockSec); log.sent = now; }
+  } catch (e) { log.opening = null; }
 }
 
 let toastT = 0;
@@ -126,10 +149,11 @@ function start() {
   // うっかり押してもゲームが消えないように確認する
   chip.addEventListener("click", e => { if (!confirm("チャッピーGameセンターに もどる？\n（あそんでいる とちゅうの ゲームは おわります）")) e.preventDefault(); });
   document.body.appendChild(chip);
-  check();
+  check().then(() => CGC.syncPlayed()).then(judge);
   setInterval(check, 60000);
   setInterval(tick, TICK * 1000);
-  addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+  addEventListener("visibilitychange", () => { if (!document.hidden) check(); else flush(); });
+  addEventListener("pagehide", flush);
 }
 
 window.CGCBridge = { report, game: GAME };
