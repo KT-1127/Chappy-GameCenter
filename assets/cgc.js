@@ -141,7 +141,7 @@ function cleanLimits(p) {
  *  おためしモード（この端末だけ・パスワードは chappy）
  * ============================================================ */
 const DB_KEY = "cgc-db";
-const DEFAULT_PASS_HASH = "6c8b6f93864ca3153d9dc6fd7a1ece62b547be3c4251474b77ee7c96bee39b6b"; // "chappy"
+const DEFAULT_PASS_HASH = "6c8b6f93864ca3153d9dc6fd7a1ece62b547be3c4251474b77ee7c96bee39b6b";
 const Local = {
   adminPass: null,
   db() { return Object.assign({ rows: [], plays: [], games: {}, notice: "", passHash: DEFAULT_PASS_HASH }, ls.get(DB_KEY, {})); },
